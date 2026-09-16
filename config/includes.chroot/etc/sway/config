@@ -95,6 +95,7 @@ bindsym --to-code Ctrl+Alt+Shift+q exit
 # whatever is focused when it maps, which is not reliably the workspace the
 # script just asked for.  As one rule on the window itself, there is no gap.
 for_window [app_id="moonlight-panel"] move container to workspace mlos-panel, workspace mlos-panel, fullscreen enable
+for_window [app_id="moonlight-packages"] move container to workspace mlos-packages, workspace mlos-packages, fullscreen enable
 
 ### --- notifications -----------------------------------------------------
 # What draws the low-battery warning over a running stream.  It has to be the

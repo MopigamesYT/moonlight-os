@@ -124,9 +124,12 @@ fetch_selene() {
 	if [[ -z "${SELENE_REBUILD:-}" ]] && compgen -G "$dest/selene_*.deb" >/dev/null; then
 		local staged_package
 		staged_package="$(compgen -G "$dest/selene_*.deb" | head -1)"
-		verify_selene_package "$staged_package"
-		say "Using the Selene package already staged in packages.chroot"
-		return
+		if [[ ! "$SELENE_SRC/app/streaming/panel/panelmodel.cpp" -nt "$staged_package" ]]; then
+			verify_selene_package "$staged_package"
+			say "Using the Selene package already staged in packages.chroot"
+			return
+		fi
+		say "Selene panel source is newer than the staged package; rebuilding it"
 	fi
 
 	say "Building the Selene package from $SELENE_SRC"
@@ -135,11 +138,14 @@ fetch_selene() {
 	MLOS_SUITE="$MLOS_SUITE" TELEMETRY_URL="$TELEMETRY_URL" "$SELENE_SRC/scripts/build-deb.sh" \
 		|| die "Selene package build failed"
 
+	local version staged_package source_package
+	version="$(dpkg-parsechangelog -l "$SELENE_SRC/debian/changelog" -S Version)" \
+		|| die "could not determine the Selene package version"
+	source_package="$SELENE_SRC/dist/selene_${version}_amd64.deb"
+	[[ -f "$source_package" ]] || die "no Selene $version .deb was produced"
 	rm -f "$dest"/selene_*.deb
-	cp "$SELENE_SRC"/dist/selene_*.deb "$dest/" \
-		|| die "no Selene .deb was produced"
-	local staged_package
-	staged_package="$(compgen -G "$dest/selene_*.deb" | head -1)"
+	staged_package="$dest/selene_${version}_amd64.deb"
+	cp "$source_package" "$staged_package"
 	verify_selene_package "$staged_package"
 	say "Staged $(basename "$staged_package")"
 }

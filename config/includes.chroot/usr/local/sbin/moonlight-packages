@@ -1,0 +1,213 @@
+#!/usr/bin/python3
+"""Small, bounded APT interface for Moonlight OS package choices."""
+
+import os
+import fcntl
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SELECTED = Path('/var/lib/moonlight-os/packages/selected')
+BASE = Path('/usr/share/moonlight-os/base-packages')
+NAME = re.compile(r'[a-z0-9][a-z0-9+.-]*\Z')
+
+
+def selected():
+    if not SELECTED.exists():
+        return []
+    names = SELECTED.read_text().splitlines()
+    if any(not NAME.fullmatch(name) for name in names):
+        raise ValueError('Saved package list contains an invalid name')
+    return sorted(set(names))
+
+
+def save(names):
+    SELECTED.parent.mkdir(parents=True, exist_ok=True)
+    fd, path = tempfile.mkstemp(dir=SELECTED.parent, prefix='.selected-')
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(''.join(name + '\n' for name in sorted(set(names))))
+        os.chmod(path, 0o644)
+        os.replace(path, SELECTED)
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
+
+
+def base_packages():
+    return set(BASE.read_text().splitlines()) if BASE.exists() else set()
+
+
+def command(argv, capture=False):
+    return subprocess.run(argv, text=True, capture_output=capture, check=False)
+
+
+def package_arg(raw):
+    if not NAME.fullmatch(raw):
+        raise ValueError('Choose a Debian package name, using letters, digits, +, . or -')
+    return raw
+
+
+def plan(action, name):
+    if action not in ('install', 'remove'):
+        raise ValueError('Choose install or remove')
+    if action == 'install' and name in base_packages():
+        raise ValueError('This package is already part of Moonlight OS')
+    if action == 'remove' and name in base_packages():
+        raise ValueError('This package belongs to the Moonlight OS image')
+    if action == 'remove' and name not in selected():
+        raise ValueError('Only packages added through Software packages can be removed here')
+    verb = 'install' if action == 'install' else 'remove'
+    result = command(['apt-get', '-s', '--no-install-recommends', verb, name], True)
+    if result.returncode:
+        raise ValueError((result.stderr or result.stdout).strip())
+    removals = re.findall(r'^Remv ([^ ]+)', result.stdout, re.M)
+    protected = re.findall(r'^Inst ((?:linux-image|grub|shim|initramfs-tools)[^ ]*)',
+                           result.stdout, re.M)
+    if protected:
+        raise ValueError('Boot packages are managed by Moonlight OS updates: '
+                         + ', '.join(protected))
+    if action == 'install' and removals:
+        raise ValueError('This installation would remove existing packages: ' + ', '.join(removals))
+    if action == 'remove' and any(pkg != name for pkg in removals):
+        raise ValueError('This removal would also remove other packages: ' + ', '.join(removals))
+    return result.stdout
+
+
+def change(action, name):
+    if os.geteuid() != 0:
+        raise ValueError('Package changes require root')
+    with open('/run/lock/moonlight-packages.lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if Path('/boot/moonlight/pending').exists():
+            raise ValueError('A Moonlight OS update is ready. Reboot into it before changing packages')
+        names = selected()
+        print(plan(action, name), flush=True)
+        env = os.environ.copy()
+        env['DEBIAN_FRONTEND'] = 'noninteractive'
+        result = subprocess.run(
+            ['apt-get', '-y', '--no-install-recommends',
+             '-o', 'Dpkg::Options::=--force-confdef',
+             '-o', 'Dpkg::Options::=--force-confold', action, name], env=env)
+        if result.returncode:
+            return result.returncode
+        if action == 'install':
+            names.append(name)
+        else:
+            names.remove(name)
+        save(names)
+        return 0
+
+
+def restore():
+    if os.geteuid() != 0:
+        raise ValueError('Package restoration requires root')
+    names = selected()
+    if not names:
+        return 0
+    print('Refreshing Debian repositories for saved packages...', flush=True)
+    if command(['apt-get', 'update']).returncode:
+        return 1
+    simulation = command(['apt-get', '-s', '--no-install-recommends', 'install'] + names, True)
+    if simulation.returncode:
+        raise ValueError((simulation.stderr or simulation.stdout).strip())
+    if re.search(r'^Remv ', simulation.stdout, re.M):
+        raise ValueError('Restoring saved packages would remove packages from the new image')
+    if re.search(r'^Inst (?:linux-image|grub|shim|initramfs-tools)', simulation.stdout, re.M):
+        raise ValueError('Restoring saved packages would replace Moonlight OS boot packages')
+    env = os.environ.copy()
+    env['DEBIAN_FRONTEND'] = 'noninteractive'
+    print('Restoring: ' + ', '.join(names), flush=True)
+    return subprocess.run(
+        ['apt-get', '-y', '--no-install-recommends',
+         '-o', 'Dpkg::Options::=--force-confdef',
+         '-o', 'Dpkg::Options::=--force-confold', 'install'] + names,
+        env=env).returncode
+
+
+def menu():
+    def dialog(args, answer=False):
+        return subprocess.run(['whiptail'] + args, text=True,
+                              stdout=subprocess.PIPE if answer else sys.stdout,
+                              stderr=sys.stderr)
+
+    while True:
+        choice = dialog(['--title', 'Software packages', '--menu',
+                          'Debian 13 packages. Your choices are kept across Moonlight OS updates.',
+                          '17', '76', '6', 'refresh', 'Refresh Debian package lists',
+                          'search', 'Search packages', 'installed', 'Packages you added',
+                          'install', 'Install a package', 'remove', 'Remove a package you added',
+                          'back', 'Back'], True)
+        if choice.returncode:
+            return 0
+        action = choice.stdout.strip()
+        if action == 'back':
+            return 0
+        if action == 'refresh':
+            rc = command([sys.executable, __file__, 'refresh']).returncode
+            dialog(['--msgbox', 'Package lists refreshed.' if rc == 0
+                    else 'APT failed. See terminal output.', '9', '70'])
+        elif action == 'installed':
+            names = selected()
+            dialog(['--msgbox', '\n'.join(names) or 'No packages added yet.', '18', '70'])
+        else:
+            prompt = 'Search terms:' if action == 'search' else 'Debian package name:'
+            entry = dialog(['--inputbox', prompt, '10', '70'], True)
+            if entry.returncode or not entry.stdout.strip():
+                continue
+            name = entry.stdout.strip()
+            if action == 'search':
+                result = command([sys.executable, __file__, 'search', name], True)
+                dialog(['--scrolltext', '--msgbox',
+                        (result.stdout or result.stderr or 'No matches.')[:12000], '20', '76'])
+                continue
+            try:
+                package_arg(name)
+                preview = plan(action, name)
+            except ValueError as exc:
+                dialog(['--msgbox', str(exc)[:4000], '14', '76'])
+                continue
+            answer = dialog(['--scrolltext', '--defaultno', '--yesno',
+                             preview[-10000:] + '\n\nContinue?', '21', '76'])
+            if answer.returncode == 0:
+                try:
+                    rc = change(action, name)
+                    message = 'Done.' if rc == 0 else 'APT failed. See terminal output.'
+                except ValueError as exc:
+                    message = str(exc)
+                dialog(['--msgbox', message[:4000], '12', '70'])
+
+
+def main(argv):
+    if not argv:
+        raise ValueError('Expected a package operation')
+    action = argv[0]
+    if action == 'menu' and len(argv) == 1:
+        return menu()
+    if action == 'refresh' and len(argv) == 1:
+        if os.geteuid() != 0:
+            raise ValueError('Refreshing package lists requires root')
+        return command(['apt-get', 'update']).returncode
+    if action == 'selected' and len(argv) == 1:
+        print('\n'.join(selected()))
+        return 0
+    if action == 'restore' and len(argv) == 1:
+        return restore()
+    if action == 'search' and len(argv) == 2:
+        return command(['apt-cache', 'search', '--names-only', argv[1]]).returncode
+    if action == 'plan' and len(argv) == 3:
+        print(plan(argv[1], package_arg(argv[2])))
+        return 0
+    if action in ('install', 'remove') and len(argv) == 2:
+        return change(action, package_arg(argv[1]))
+    raise ValueError('Unknown package operation')
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except ValueError as exc:
+        print('Software packages: ' + str(exc), file=sys.stderr)
+        sys.exit(2)

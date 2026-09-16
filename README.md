@@ -32,6 +32,24 @@ With the Windows key sent to the host PC — the default — the running
 stream owns the whole keyboard, so leave it with **Ctrl+Alt+Shift+Q** if
 Ctrl+Alt+M ever seems dead.
 
+## Software packages
+
+**System → Software packages** opens a small graphical browser or text menu.
+Both use APT with the signed Debian 13 trixie, trixie-updates and
+trixie-security repositories (`main`, `contrib`, `non-free`, and
+`non-free-firmware`). Refresh the package lists before searching on a fresh
+installation. The manager previews APT's changes before installing or
+removing a package; it only removes packages it installed, and protects the
+packages shipped in the Moonlight OS image.
+
+Packages chosen through this manager are recorded in
+`/var/lib/moonlight-os/packages/selected`. During an A/B system update, the
+updater installs them into the new slot before scheduling its first boot. If
+Debian cannot provide one of them, the update stops and the current slot stays
+the default. Installed packages still need enough space in the inactive slot.
+The settings backup also carries the selection list. Packages installed
+outside this manager are not tracked for the next image update.
+
 ## Build it
 
 Needs `docker` and about 8 GB of free disk. Nothing is installed on your host —

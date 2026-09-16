@@ -176,6 +176,8 @@ case "${MLOS_PANEL_COMMAND:-menu}" in
 	install) set -- sudo -n /usr/local/bin/moonlight-install ;;
 	persist) set -- sudo -n /usr/local/bin/moonlight-persist ;;
 	update)  set -- sudo -n /usr/local/sbin/moonlight-update --menu ;;
+	packages) set -- sudo -n /usr/local/sbin/moonlight-packages menu ;;
+	packages_gui) set -- /usr/local/bin/moonlight-packages-gui ;;
 	ssh)     set -- sudo -n /usr/local/bin/moonlight-ssh ;;
 	shell)   set -- /bin/bash -l ;;
 	*)       set -- /usr/local/bin/moonlight-menu --in-session ;;

@@ -315,9 +315,19 @@ bind_target() {
 	if mount --bind /dev/pts "$TARGET/dev/pts" 2>/dev/null; then
 		BOUND_PATHS="$TARGET/dev/pts $BOUND_PATHS"
 	fi
+	# APT in the new slot needs the running system's DNS configuration.
+	if [ -f /etc/resolv.conf ] && [ -f "$TARGET/etc/resolv.conf" ]; then
+		mount --bind /etc/resolv.conf "$TARGET/etc/resolv.conf" \
+			|| die "Could not give the new slot network access."
+		BOUND_PATHS="$TARGET/etc/resolv.conf $BOUND_PATHS"
+	fi
 }
 
 prepare_target() {
+	# Freeze package choices while they are copied and restored into the new
+	# slot, so a simultaneous install cannot vanish on the next boot.
+	exec 9>/run/lock/moonlight-packages.lock
+	flock -x 9
 	if have_tty; then
 		whiptail --title "Moonlight OS update" --infobox \
 			"Installing into inactive slot $(printf '%s' "$INACTIVE_SLOT" | tr 'ab' 'AB')...\n\nThe current system remains available for rollback." \
@@ -372,6 +382,13 @@ prepare_target() {
 	# metadata after extracting one so an old archive cannot make the new root
 	# unbootable or make it claim to be the previous release.
 	write_slot_files
+
+	# Reinstall the user's Debian packages before switching the default slot.
+	# A failure leaves the current slot untouched and bootable.
+	if [ -s "$TARGET/var/lib/moonlight-os/packages/selected" ]; then
+		chroot "$TARGET" /usr/local/sbin/moonlight-packages restore \
+			|| die "The new system could not restore your software packages. The current slot is still the default."
+	fi
 
 	chroot "$TARGET" /bin/sh -eu <<-'CHROOT'
 		export DEBIAN_FRONTEND=noninteractive

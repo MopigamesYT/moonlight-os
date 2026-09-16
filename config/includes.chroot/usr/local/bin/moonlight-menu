@@ -217,6 +217,8 @@ system_menu() {
 			entries="$entries update $(sq 'Update Moonlight OS')"
 		fi
 		entries="$entries shell $(sq 'Command line')"
+		entries="$entries packages $(sq 'Software packages (text)')"
+		entries="$entries packages_gui $(sq 'Software packages (graphical)')"
 		entries="$entries back $(sq 'Back')"
 
 		choice=$(eval whiptail --title '"System"' --menu \
@@ -234,6 +236,9 @@ which is a plain shell file you can also edit by hand.')" \
 					 && fastfetch --config /etc/fastfetch/config.jsonc
 			         printf '\nType "exit" to return to the Moonlight menu.\n\n'
 			         ${SHELL:-/bin/bash} -l || true ;;
+			packages) sudo -n /usr/local/sbin/moonlight-packages menu ;;
+			packages_gui) /usr/local/bin/moonlight-packages-gui
+			              swaymsg workspace mlos-panel >/dev/null 2>&1 || true ;;
 			back)    return 0 ;;
 		esac
 	done

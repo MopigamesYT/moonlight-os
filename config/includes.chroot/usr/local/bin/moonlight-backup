@@ -42,6 +42,7 @@ PATHS="
 /etc/machine-id
 /var/lib/tailscale
 /var/lib/bluetooth
+/var/lib/moonlight-os/packages/selected
 /home/moonlight/.ssh/authorized_keys
 /home/moonlight/.local/state/wireplumber
 /home/moonlight/$MLOS_QT_DIR_REL

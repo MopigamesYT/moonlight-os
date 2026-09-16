@@ -1,0 +1,19 @@
+#!/bin/sh
+# Keep only signed Debian trixie repositories in the finished image. The
+# temporary file:/packages source is useful to live-build, not to users.
+set -e
+rm -f /etc/apt/sources.list.d/zz-sources.list \
+    /etc/apt/sources.list.d/packages.list /etc/apt/sources.list
+cat > /etc/apt/sources.list.d/moonlight-debian.sources <<'EOF'
+Types: deb
+URIs: https://deb.debian.org/debian
+Suites: trixie trixie-updates
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: https://security.debian.org/debian-security
+Suites: trixie-security
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOF

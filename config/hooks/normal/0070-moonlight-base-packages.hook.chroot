@@ -1,0 +1,5 @@
+#!/bin/sh
+# Record the image's own packages so the user-facing manager cannot remove one.
+set -e
+dpkg-query -W -f='${binary:Package}\n' | sort -u \
+    > /usr/share/moonlight-os/base-packages

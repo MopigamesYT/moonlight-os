@@ -58,6 +58,8 @@ systemd-timesyncd
 # full interpreter explicit so an image-slimming pass cannot silently remove
 # their standard-library JSON and socket support.
 python3
+# Small native Wayland package browser (Qt Widgets via Debian's bindings).
+python3-pyqt6
 
 ## ---- remote access ---------------------------------------------------
 # Key-only by default; the key comes from the machine that ran build.sh.

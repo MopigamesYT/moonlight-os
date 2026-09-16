@@ -1976,7 +1976,8 @@ def launch_system_workflow(workflow, workflow_env=None):
 
 def op_system_launch(args, emit):
     workflow = args.get("workflow")
-    if workflow not in ("install", "persist", "update", "ssh", "shell"):
+    if workflow not in ("install", "persist", "update", "ssh", "shell",
+                        "packages", "packages_gui"):
         raise Error(E_BAD_REQUEST, "unknown system workflow")
     context = op_system_context({}, emit)
     if not context["terminal_available"]:

@@ -1,0 +1,210 @@
+#!/usr/bin/python3
+"""Graphical Debian package browser for the Moonlight OS Wayland session."""
+
+import sys
+
+from PyQt6.QtCore import QProcess, Qt
+from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit,
+                             QMainWindow, QMessageBox, QPushButton, QSplitter,
+                             QTextEdit, QTreeWidget, QTreeWidgetItem,
+                             QVBoxLayout, QWidget)
+
+BACKEND = '/usr/local/sbin/moonlight-packages'
+
+
+class Window(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle('Software packages · Moonlight OS')
+        self.setObjectName('moonlight-packages')
+        self.process = None
+        self.pending_action = None
+        self.output = ''
+        self.selected_names = set()
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addWidget(QLabel('Debian 13 software packages'))
+        layout.addWidget(QLabel('Packages you install here are restored during Moonlight OS updates.'))
+
+        search_row = QHBoxLayout()
+        self.query = QLineEdit()
+        self.query.setPlaceholderText('Search package names')
+        self.query.returnPressed.connect(self.search)
+        search_row.addWidget(self.query)
+        for label, handler in [('Search', self.search), ('My packages', self.show_selected),
+                               ('Refresh lists', self.refresh)]:
+            button = QPushButton(label)
+            button.clicked.connect(handler)
+            search_row.addWidget(button)
+        layout.addLayout(search_row)
+
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        self.results = QTreeWidget()
+        self.results.setHeaderLabels(['Package', 'Description'])
+        self.results.setColumnWidth(0, 260)
+        self.results.itemSelectionChanged.connect(self.selection_changed)
+        splitter.addWidget(self.results)
+        self.log = QTextEdit()
+        self.log.setReadOnly(True)
+        splitter.addWidget(self.log)
+        splitter.setSizes([540, 180])
+        layout.addWidget(splitter)
+
+        action_row = QHBoxLayout()
+        self.install_button = QPushButton('Install selected')
+        self.remove_button = QPushButton('Remove selected')
+        self.install_button.clicked.connect(lambda: self.preview('install'))
+        self.remove_button.clicked.connect(lambda: self.preview('remove'))
+        action_row.addWidget(self.install_button)
+        action_row.addWidget(self.remove_button)
+        action_row.addStretch()
+        close_button = QPushButton('Close')
+        close_button.clicked.connect(self.close)
+        action_row.addWidget(close_button)
+        layout.addLayout(action_row)
+        self.setCentralWidget(page)
+        self.selection_changed()
+        self.show_selected()
+
+    def run(self, args, completed):
+        if self.process is not None:
+            return
+        self.output = ''
+        self.process = QProcess(self)
+        self.process.setProgram('sudo')
+        self.process.setArguments(['-n', BACKEND] + args)
+        self.process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.process.readyReadStandardOutput.connect(self.read_output)
+        self.process.finished.connect(lambda code, status: self.finished(code, completed))
+        self.process.errorOccurred.connect(self.process_error)
+        self.process.start()
+        self.install_button.setEnabled(False)
+        self.remove_button.setEnabled(False)
+
+    def process_error(self, error):
+        if error == QProcess.ProcessError.FailedToStart and self.process:
+            self.log.setPlainText('Could not start the package helper.')
+            self.process.deleteLater()
+            self.process = None
+            self.pending_action = None
+            self.selection_changed()
+
+    def closeEvent(self, event):
+        if self.process is not None:
+            QMessageBox.information(self, 'Software packages',
+                                    'Wait for the current package operation to finish.')
+            event.ignore()
+        else:
+            event.accept()
+
+    def read_output(self):
+        if self.process:
+            chunk = bytes(self.process.readAllStandardOutput()).decode(errors='replace')
+            self.output += chunk
+            if self.pending_action == 'running':
+                self.log.setPlainText(self.output[-30000:])
+
+    def finished(self, code, completed):
+        self.read_output()
+        self.process.deleteLater()
+        self.process = None
+        completed(code, self.output)
+        self.selection_changed()
+
+    def selected_name(self):
+        items = self.results.selectedItems()
+        return items[0].text(0) if items else ''
+
+    def selection_changed(self):
+        name = self.selected_name()
+        idle = self.process is None
+        self.install_button.setEnabled(bool(name) and idle)
+        self.remove_button.setEnabled(name in self.selected_names and idle)
+
+    def search(self):
+        terms = self.query.text().strip()
+        if not terms:
+            self.show_selected()
+            return
+        self.log.setPlainText('Searching Debian packages...')
+        self.run(['search', terms], lambda code, output: self.display_search(code, output))
+
+    def display_search(self, code, output):
+        self.results.clear()
+        if code:
+            self.log.setPlainText(output or 'Search failed. Refresh package lists and try again.')
+            return
+        for line in output.splitlines():
+            name, sep, summary = line.partition(' - ')
+            if sep:
+                QTreeWidgetItem(self.results, [name, summary])
+        self.log.setPlainText(f'{self.results.topLevelItemCount()} matching packages.')
+
+    def show_selected(self):
+        self.log.setPlainText('Reading your package list...')
+        self.run(['selected'], self.display_selected)
+
+    def display_selected(self, code, output):
+        if code:
+            self.log.setPlainText(output or 'Could not read your package list.')
+            return
+        self.selected_names = set(output.splitlines())
+        self.results.clear()
+        for name in sorted(self.selected_names):
+            QTreeWidgetItem(self.results, [name, 'Saved for future system updates'])
+        self.log.setPlainText(f'{len(self.selected_names)} packages chosen for future updates.')
+
+    def refresh(self):
+        self.pending_action = 'running'
+        self.log.setPlainText('Refreshing signed Debian package lists...')
+        self.run(['refresh'], self.refresh_done)
+
+    def refresh_done(self, code, output):
+        self.pending_action = None
+        self.log.setPlainText(output[-30000:] if output else ('Done.' if code == 0 else 'Refresh failed.'))
+
+    def preview(self, action):
+        name = self.selected_name()
+        if not name:
+            return
+        self.pending_action = (action, name)
+        self.run(['plan', action, name], self.plan_done)
+
+    def plan_done(self, code, output):
+        pending = self.pending_action
+        self.pending_action = None
+        if code or not isinstance(pending, tuple):
+            self.log.setPlainText(output or 'APT could not prepare this change.')
+            return
+        action, name = pending
+        answer = QMessageBox.question(self, f'{action.title()} {name}?',
+                                      output[-4000:] + '\nContinue?',
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            self.pending_action = 'running'
+            self.log.setPlainText(f'{action.title()}ing {name}...')
+            self.run([action, name], self.change_done)
+
+    def change_done(self, code, output):
+        self.pending_action = None
+        self.log.setPlainText(output[-30000:] + ('\nDone.' if code == 0 else '\nAPT failed.'))
+        if code == 0:
+            self.run(['selected'], self.refresh_selection)
+
+    def refresh_selection(self, code, output):
+        if code == 0:
+            self.selected_names = set(output.splitlines())
+            self.selection_changed()
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setDesktopFileName('moonlight-packages')
+    window = Window()
+    window.showFullScreen()
+    return app.exec()
+
+
+if __name__ == '__main__':
+    sys.exit(main())
